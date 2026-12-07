@@ -79,6 +79,19 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at TIMESTAMP NOT NULL DEFAULT now()
 );
 
+-- Prosby pchora o zmiane danych w profilu (zatwierdza d-ca kp)
+CREATE TABLE IF NOT EXISTS profile_changes (
+    id          SERIAL PRIMARY KEY,
+    user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    first_name  TEXT,
+    last_name   TEXT,
+    rank        TEXT,
+    study_group TEXT,
+    status      TEXT NOT NULL DEFAULT 'OCZEKUJE'
+                CHECK (status IN ('OCZEKUJE', 'ZAAKCEPTOWANA', 'ODRZUCONA')),
+    created_at  TIMESTAMP NOT NULL DEFAULT now()
+);
+
 -- Kompanie startowe (my stworzylismy przykladowe dla WAT)
 INSERT INTO companies (number, battalion) VALUES
     (1, 1), (2, 1), (3, 1), (4, 1), (5, 1),
