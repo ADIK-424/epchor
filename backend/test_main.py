@@ -326,3 +326,84 @@ def test_grafik_sluzb():
 
     with polacz() as conn:
         conn.execute("DELETE FROM duty_schedules WHERE id = %s", (grafik_id,))
+
+
+# ---------------------------------------------------------------- profil: hasło, zmiana danych, usuwanie
+
+def test_zmiana_hasla():
+    _, email = nowe_konto("PCHOR")
+    odp = klient.post("/me/password", headers=naglowek(email),
+                      json={"old_password": "zle-haslo", "new_password": "nowe-haslo-456"})
+    assert odp.status_code == 400
+
+    odp = klient.post("/me/password", headers=naglowek(email),
+                      json={"old_password": HASLO, "new_password": "nowe-haslo-456"})
+    assert odp.status_code == 200
+
+    odp = klient.post("/login", json={"email": email, "password": "nowe-haslo-456"})
+    assert odp.status_code == 200
+
+
+def test_zmiana_danych_zatwierdzona_przez_dce():
+    _, dca = nowe_konto("DCA_KP", kompania_id=1)
+    _, pchor = nowe_konto("PCHOR", kompania_id=1)
+
+    odp = klient.post("/me/changes", headers=naglowek(pchor),
+                      json={"rank": "kpr. pchor.", "study_group": "WCY23KB2S0"})
+    assert odp.status_code == 201
+    zmiana_id = odp.json()["id"]
+
+    # dopóki d-ca nie zatwierdzi, dane się nie zmieniają
+    assert klient.get("/me", headers=naglowek(pchor)).json()["rank"] is None
+    assert klient.get("/me/changes", headers=naglowek(pchor)).json()["status"] == "OCZEKUJE"
+
+    do_zatwierdzenia = [z["id"] for z in klient.get("/changes", headers=naglowek(dca)).json()]
+    assert zmiana_id in do_zatwierdzenia
+
+    odp = klient.post(f"/changes/{zmiana_id}/approve", headers=naglowek(dca))
+    assert odp.status_code == 200
+
+    ja = klient.get("/me", headers=naglowek(pchor)).json()
+    assert ja["rank"] == "kpr. pchor."
+    assert ja["study_group"] == "WCY23KB2S0"
+    assert ja["last_name"] == "Testowy"  # pole niezmieniane zostaje
+
+
+def test_dca_innej_kompanii_nie_zatwierdza_zmiany():
+    _, dca2 = nowe_konto("DCA_KP", kompania_id=2)
+    _, pchor = nowe_konto("PCHOR", kompania_id=1)
+    zmiana_id = klient.post("/me/changes", headers=naglowek(pchor),
+                            json={"rank": "kpr. pchor."}).json()["id"]
+
+    odp = klient.post(f"/changes/{zmiana_id}/approve", headers=naglowek(dca2))
+    assert odp.status_code == 404
+
+
+def test_dca_usuwa_pchora_swojej_kompanii():
+    _, dca = nowe_konto("DCA_KP", kompania_id=1)
+    pchor_id, pchor = nowe_konto("PCHOR", kompania_id=1)
+    obcy_id, _ = nowe_konto("PCHOR", kompania_id=2)
+    token_pchora = naglowek(pchor)
+
+    czlonkowie = [p["id"] for p in klient.get("/company/members", headers=naglowek(dca)).json()]
+    assert pchor_id in czlonkowie and obcy_id not in czlonkowie
+
+    assert klient.delete(f"/users/{obcy_id}", headers=naglowek(dca)).status_code == 403
+    assert klient.delete(f"/users/{pchor_id}", headers=naglowek(dca)).status_code == 200
+
+    # usunięty nie zaloguje się ani nie użyje starego tokenu
+    assert klient.post("/login", json={"email": pchor, "password": HASLO}).status_code == 401
+    assert klient.get("/me", headers=token_pchora).status_code == 401
+
+
+def test_wzor_zmiana_nazwy():
+    _, dca = nowe_konto("DCA_KP", kompania_id=1)
+    wzor_id = klient.post("/templates", headers=naglowek(dca),
+                          data={"name": "Stara nazwa"}, files={"plik": DOCX}).json()["id"]
+
+    odp = klient.put(f"/templates/{wzor_id}", headers=naglowek(dca), data={"name": "Wniosek o urlop"})
+    assert odp.status_code == 200
+
+    wzory = klient.get("/templates", headers=naglowek(dca)).json()
+    assert [w["name"] for w in wzory if w["id"] == wzor_id] == ["Wniosek o urlop"]
+    klient.delete(f"/templates/{wzor_id}", headers=naglowek(dca))
