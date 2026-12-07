@@ -13,11 +13,13 @@ from contextlib import asynccontextmanager
 from admin import utworz_administratora
 from pydantic import BaseModel, Field
 
-from db import polacz
+from db import polacz, utworz_tabele
 from security import zahashuj_haslo, sprawdz_haslo, utworz_token, odczytaj_token
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # przy starcie: tabele (jeśli ich nie ma) i konto d-cy jednostki
+    utworz_tabele()
     utworz_administratora()
     yield
 
@@ -307,8 +309,9 @@ def sprawdz_plik(plik: UploadFile, rozszerzenia: tuple[str, ...]) -> bytes:
             detail="Niedozwolony typ pliku. Dozwolone: " + ", ".join(rozszerzenia)
         )
     tresc = plik.file.read()
-    if len(tresc) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Plik jest za duży (max 10 MB).")
+    # Vercel przyjmuje maks. ~4,5 MB w jednym zapytaniu, więc limit 4 MB
+    if len(tresc) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Plik jest za duży (max 4 MB).")
     return tresc
 
 
@@ -639,21 +642,37 @@ def dodaj_wzor(
 
 
 @app.put("/templates/{wzor_id}")
-def aktualizuj_wzor(wzor_id: int, plik: UploadFile = File(), dowodca: dict = Depends(zalogowany)):
-    # podmiana pliku na nowszą wersję, nazwa wzoru zostaje
+def aktualizuj_wzor(
+    wzor_id: int,
+    name: str | None = Form(default=None),
+    plik: UploadFile | None = File(default=None),
+    dowodca: dict = Depends(zalogowany)
+):
+    # edycja wzoru: nowa nazwa i/lub nowa wersja pliku (co nie podane - zostaje)
     wymagaj_roli(dowodca, "DCA_KP")
-    tresc = sprawdz_plik(plik, ROZSZERZENIA_WZOROW)
+    if not plik and not (name and name.strip()):
+        raise HTTPException(status_code=400, detail="Podaj nową nazwę albo nowy plik.")
 
     with polacz() as conn:
         wynik = conn.execute(
-            """
-            UPDATE request_templates
-            SET file = %s, file_name = %s, updated_at = now()
-            WHERE id = %s AND company_id = %s
-            RETURNING id
-            """,
-            (tresc, plik.filename, wzor_id, dowodca["company_id"])
+            "SELECT id FROM request_templates WHERE id = %s AND company_id = %s",
+            (wzor_id, dowodca["company_id"])
         ).fetchone()
+        if wynik is not None and plik:
+            tresc = sprawdz_plik(plik, ROZSZERZENIA_WZOROW)
+            conn.execute(
+                """
+                UPDATE request_templates
+                SET file = %s, file_name = %s, updated_at = now()
+                WHERE id = %s
+                """,
+                (tresc, plik.filename, wzor_id)
+            )
+        if wynik is not None and name and name.strip():
+            conn.execute(
+                "UPDATE request_templates SET name = %s, updated_at = now() WHERE id = %s",
+                (name.strip(), wzor_id)
+            )
 
     if wynik is None:
         raise HTTPException(status_code=404, detail="Nie ma takiego wzoru w Twojej kompanii.")
@@ -750,3 +769,209 @@ def pobierz_grafik(grafik_id: int, uzytkownik: dict = Depends(zalogowany)):
     if w is None:
         raise HTTPException(status_code=404, detail="Nie ma takiego grafiku.")
     return odeslij_plik(w[0], w[1])
+
+
+# ---------------------------------------------------------------- profil: hasło i zmiana danych
+
+class ZmianaHasla(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=8)
+
+
+@app.post("/me/password")
+def zmien_haslo(dane: ZmianaHasla, uzytkownik: dict = Depends(zalogowany)):
+    # hasło pchor zmienia sam, bez zatwierdzania
+    with polacz() as conn:
+        hasz = conn.execute(
+            "SELECT password_hash FROM users WHERE id = %s", (uzytkownik["id"],)
+        ).fetchone()[0]
+
+        if not sprawdz_haslo(dane.old_password, hasz):
+            raise HTTPException(status_code=400, detail="Obecne hasło jest nieprawidłowe.")
+
+        conn.execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (zahashuj_haslo(dane.new_password), uzytkownik["id"])
+        )
+
+    return {"ok": True}
+
+
+class ZmianaDanych(BaseModel):
+    first_name: str | None = None
+    last_name: str | None = None
+    rank: str | None = None
+    study_group: str | None = None
+
+
+POLA_PROFILU = ("first_name", "last_name", "rank", "study_group")
+
+
+def zmiana_jako_slownik(w) -> dict:
+    return {
+        "id": w[0], "first_name": w[1], "last_name": w[2], "rank": w[3],
+        "study_group": w[4], "status": w[5], "created_at": w[6]
+    }
+
+
+@app.post("/me/changes", status_code=201)
+def popros_o_zmiane(dane: ZmianaDanych, uzytkownik: dict = Depends(zalogowany)):
+    # zmiana imienia, nazwiska, stopnia albo grupy - musi zatwierdzić d-ca kp
+    wymagaj_roli(uzytkownik, "PCHOR")
+    pola = {k: v.strip() for k, v in dane.model_dump().items() if v and v.strip()}
+    if not pola:
+        raise HTTPException(status_code=400, detail="Nie podano żadnej zmiany.")
+
+    with polacz() as conn:
+        # jedna oczekująca prośba naraz - nowa zastępuje poprzednią
+        conn.execute(
+            "DELETE FROM profile_changes WHERE user_id = %s AND status = 'OCZEKUJE'",
+            (uzytkownik["id"],)
+        )
+        nowe_id = conn.execute(
+            """
+            INSERT INTO profile_changes (user_id, first_name, last_name, rank, study_group)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (uzytkownik["id"], *[pola.get(p) for p in POLA_PROFILU])
+        ).fetchone()[0]
+
+    return {"id": nowe_id, "status": "OCZEKUJE"}
+
+
+@app.get("/me/changes")
+def moja_ostatnia_zmiana(uzytkownik: dict = Depends(zalogowany)):
+    # ostatnia prośba o zmianę danych (żeby pokazać jej status w profilu) albo null
+    with polacz() as conn:
+        w = conn.execute(
+            """
+            SELECT id, first_name, last_name, rank, study_group, status, created_at
+            FROM profile_changes
+            WHERE user_id = %s
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (uzytkownik["id"],)
+        ).fetchone()
+    return zmiana_jako_slownik(w) if w else None
+
+
+@app.get("/changes")
+def zmiany_do_zatwierdzenia(dowodca: dict = Depends(zalogowany)):
+    wymagaj_roli(dowodca, "DCA_KP")
+
+    with polacz() as conn:
+        wiersze = conn.execute(
+            """
+            SELECT p.id, p.first_name, p.last_name, p.rank, p.study_group, p.status, p.created_at,
+                   u.first_name, u.last_name, u.rank, u.study_group
+            FROM profile_changes p
+            JOIN users u ON u.id = p.user_id
+            WHERE p.status = 'OCZEKUJE' AND u.company_id = %s
+            ORDER BY p.created_at
+            """,
+            (dowodca["company_id"],)
+        ).fetchall()
+
+    return [
+        {
+            **zmiana_jako_slownik(w),
+            "current": {"first_name": w[7], "last_name": w[8], "rank": w[9], "study_group": w[10]}
+        }
+        for w in wiersze
+    ]
+
+
+def rozpatrz_zmiane(zmiana_id: int, akceptacja: bool, dowodca: dict):
+    wymagaj_roli(dowodca, "DCA_KP")
+
+    with polacz() as conn:
+        w = conn.execute(
+            """
+            SELECT p.user_id, p.first_name, p.last_name, p.rank, p.study_group, p.status, u.company_id
+            FROM profile_changes p
+            JOIN users u ON u.id = p.user_id
+            WHERE p.id = %s
+            """,
+            (zmiana_id,)
+        ).fetchone()
+
+        if w is None or w[6] != dowodca["company_id"]:
+            raise HTTPException(status_code=404, detail="Nie ma takiej prośby w Twojej kompanii.")
+        if w[5] != "OCZEKUJE":
+            raise HTTPException(status_code=409, detail="Ta prośba została już rozpatrzona.")
+
+        if akceptacja:
+            # COALESCE - pole, którego pchor nie zmieniał (NULL), zostaje bez zmian
+            conn.execute(
+                """
+                UPDATE users SET
+                    first_name = COALESCE(%s, first_name),
+                    last_name = COALESCE(%s, last_name),
+                    rank = COALESCE(%s, rank),
+                    study_group = COALESCE(%s, study_group)
+                WHERE id = %s
+                """,
+                (w[1], w[2], w[3], w[4], w[0])
+            )
+
+        nowy_status = "ZAAKCEPTOWANA" if akceptacja else "ODRZUCONA"
+        conn.execute("UPDATE profile_changes SET status = %s WHERE id = %s", (nowy_status, zmiana_id))
+
+    return {"id": zmiana_id, "status": nowy_status}
+
+
+@app.post("/changes/{zmiana_id}/approve")
+def zatwierdz_zmiane(zmiana_id: int, dowodca: dict = Depends(zalogowany)):
+    return rozpatrz_zmiane(zmiana_id, True, dowodca)
+
+
+@app.post("/changes/{zmiana_id}/reject")
+def odrzuc_zmiane(zmiana_id: int, dowodca: dict = Depends(zalogowany)):
+    return rozpatrz_zmiane(zmiana_id, False, dowodca)
+
+
+# ---------------------------------------------------------------- podchorążowie kompanii (d-ca kp)
+
+@app.get("/company/members")
+def podchorazowie_kompanii(dowodca: dict = Depends(zalogowany)):
+    wymagaj_roli(dowodca, "DCA_KP")
+
+    with polacz() as conn:
+        wiersze = conn.execute(
+            """
+            SELECT id, email, first_name, last_name, rank, study_group
+            FROM users
+            WHERE role = 'PCHOR' AND status = 'AKTYWNY' AND company_id = %s
+            ORDER BY last_name, first_name
+            """,
+            (dowodca["company_id"],)
+        ).fetchall()
+
+    return [
+        {"id": w[0], "email": w[1], "first_name": w[2], "last_name": w[3],
+         "rank": w[4], "study_group": w[5]}
+        for w in wiersze
+    ]
+
+
+@app.delete("/users/{user_id}")
+def usun_podchorazego(user_id: int, dowodca: dict = Depends(zalogowany)):
+    # d-ca kp usuwa konto pchora ze swojej kompanii - razem z jego wnioskami,
+    # usunięty od razu traci dostęp (token przestaje działać)
+    wymagaj_roli(dowodca, "DCA_KP")
+
+    with polacz() as conn:
+        w = conn.execute(
+            "SELECT role, company_id FROM users WHERE id = %s", (user_id,)
+        ).fetchone()
+
+        if w is None:
+            raise HTTPException(status_code=404, detail="Nie ma takiego konta.")
+        if w[0] != "PCHOR" or w[1] != dowodca["company_id"]:
+            raise HTTPException(status_code=403, detail="Możesz usuwać tylko podchorążych swojej kompanii.")
+
+        conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
+    return {"id": user_id, "deleted": True}

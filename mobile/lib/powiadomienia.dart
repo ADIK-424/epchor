@@ -1,5 +1,6 @@
-// Przypomnienia o zajęciach: lokalne powiadomienie 15 minut przed każdymi zajęciami.
+// Przypomnienia o zajęciach: lokalne powiadomienie (push z aplikacji) 15 minut przed każdymi zajęciami.
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -28,8 +29,27 @@ Future<void> przygotujPowiadomienia() async {
   );
 }
 
+// Włącznik w Planie / Profilu - zapamiętany w telefonie.
+Future<bool> przypomnieniaWlaczone() async {
+  final ustawienia = await SharedPreferences.getInstance();
+  return ustawienia.getBool('przypomnienia') ?? true;
+}
+
+Future<void> ustawPrzypomnienia(bool wlaczone) async {
+  final ustawienia = await SharedPreferences.getInstance();
+  await ustawienia.setBool('przypomnienia', wlaczone);
+  if (wlaczone) {
+    await zaplanujPrzypomnienia();
+  } else {
+    await _powiadomienia.cancelAll();
+  }
+}
+
 // Ustawia przypomnienia na najbliższe 7 dni. Stare kasujemy, żeby się nie dublowały.
-Future<void> zaplanujPrzypomnienia() async {
+// Zwraca liczbę zaplanowanych powiadomień.
+Future<int> zaplanujPrzypomnienia() async {
+  if (!await przypomnieniaWlaczone()) return 0;
+
   await _powiadomienia
       .resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin
@@ -55,15 +75,21 @@ Future<void> zaplanujPrzypomnienia() async {
     final kiedy = start.subtract(const Duration(minutes: 15));
     if (kiedy.isBefore(teraz)) continue;
 
-    final sala = z['room'] == '' ? '' : ' · sala ${z['room']}';
+    // przedmiot w tytule, w treści: kiedy, gdzie i z kim
+    final tresc = [
+      '${z['time_start']}–${z['time_end']}',
+      if (z['room'] != '') 'sala ${z['room']}',
+      if (z['prof'] != '') z['prof'],
+    ].join(' · ');
     await _powiadomienia.zonedSchedule(
       id: id++,
       title: 'Za 15 min: ${z['title']}',
-      body: '${z['time_start']} · ${z['type']}$sala',
+      body: tresc,
       scheduledDate: kiedy,
       notificationDetails: _kanal,
       // bez dokładnych alarmów - Android może przesunąć o chwilę, ale nie trzeba dodatkowej zgody
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
     );
   }
+  return id;
 }
