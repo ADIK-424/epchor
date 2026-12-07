@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'dowodcy.dart';
+import 'main.dart';
 import 'pchor.dart';
 
 // Zamienia błąd z zapytania na tekst dla użytkownika.
@@ -71,12 +72,24 @@ class _EkranLogowaniaState extends State<EkranLogowania> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ePchor')),
       body: Form(
         key: _formularz,
         child: ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(24, 72, 24, 24),
           children: [
+            const Center(child: LogoEpchor(rozmiar: 88)),
+            const SizedBox(height: 12),
+            const Center(
+              child: Text(
+                'ePchor',
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.bold,
+                  color: kolorGranat,
+                ),
+              ),
+            ),
+            const SizedBox(height: 32),
             const Text(
               'Logowanie',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
