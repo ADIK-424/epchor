@@ -13,11 +13,13 @@ from contextlib import asynccontextmanager
 from admin import utworz_administratora
 from pydantic import BaseModel, Field
 
-from db import polacz
+from db import polacz, utworz_tabele
 from security import zahashuj_haslo, sprawdz_haslo, utworz_token, odczytaj_token
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # przy starcie: tabele (jeśli ich nie ma) i konto d-cy jednostki
+    utworz_tabele()
     utworz_administratora()
     yield
 
@@ -307,8 +309,9 @@ def sprawdz_plik(plik: UploadFile, rozszerzenia: tuple[str, ...]) -> bytes:
             detail="Niedozwolony typ pliku. Dozwolone: " + ", ".join(rozszerzenia)
         )
     tresc = plik.file.read()
-    if len(tresc) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Plik jest za duży (max 10 MB).")
+    # Vercel przyjmuje maks. ~4,5 MB w jednym zapytaniu, więc limit 4 MB
+    if len(tresc) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Plik jest za duży (max 4 MB).")
     return tresc
 
 

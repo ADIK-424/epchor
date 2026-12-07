@@ -1335,7 +1335,7 @@ class _NowyWniosekState extends State<_NowyWniosek> {
         ],
         const SizedBox(height: 10),
         podpowiedz(
-          'Nie masz wzoru? Pobierz go w „Aktualne wzory”, wypełnij i zapisz jako PDF. Maks. 10 MB.',
+          'Nie masz wzoru? Pobierz go w „Aktualne wzory”, wypełnij i zapisz jako PDF. Maks. 4 MB.',
         ),
         const SizedBox(height: 16),
         Row(

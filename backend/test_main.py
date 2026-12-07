@@ -407,3 +407,11 @@ def test_wzor_zmiana_nazwy():
     wzory = klient.get("/templates", headers=naglowek(dca)).json()
     assert [w["name"] for w in wzory if w["id"] == wzor_id] == ["Wniosek o urlop"]
     klient.delete(f"/templates/{wzor_id}", headers=naglowek(dca))
+
+
+def test_tworzenie_tabel_mozna_powtarzac():
+    # przy każdym starcie backendu (np. na Vercelu) schema.sql wykonuje się ponownie
+    from db import utworz_tabele
+    utworz_tabele()
+    utworz_tabele()
+    assert klient.get("/health").status_code == 200
