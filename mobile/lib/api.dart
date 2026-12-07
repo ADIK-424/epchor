@@ -136,10 +136,37 @@ Future<List<Map<String, dynamic>>> pobierzWzory() async =>
 Future<void> dodajWzor(String nazwa, PlatformFile plik) =>
     _wyslijPlik('POST', '/templates', plik, {'name': nazwa});
 
-Future<void> aktualizujWzor(int id, PlatformFile plik) =>
-    _wyslijPlik('PUT', '/templates/$id', plik, {});
+// Edycja wzoru: nowa nazwa i/lub nowy plik (co nie podane - zostaje).
+Future<void> aktualizujWzor(int id, {PlatformFile? plik, String? nazwa}) =>
+    _wyslijPlik('PUT', '/templates/$id', plik, {'name': ?nazwa});
 
 Future<void> usunWzor(int id) => _wyslij('DELETE', '/templates/$id');
+
+// ---------------------------------------------------------------- profil
+
+// Hasło pchor zmienia sam.
+Future<void> zmienHaslo(String stare, String nowe) =>
+    _post('/me/password', {'old_password': stare, 'new_password': nowe});
+
+// Zmiana imienia, nazwiska, stopnia, grupy - czeka na zatwierdzenie przez d-cę kp.
+Future<void> poprosOZmianeDanych(Map<String, String> pola) =>
+    _post('/me/changes', pola);
+
+// Ostatnia prośba o zmianę danych albo null.
+Future<Map<String, dynamic>?> mojaZmianaDanych() async =>
+    await _get('/me/changes');
+
+Future<List<Map<String, dynamic>>> zmianyDoZatwierdzenia() async =>
+    _lista(await _get('/changes'));
+
+Future<void> zatwierdzZmiane(int id) => _post('/changes/$id/approve', {});
+
+Future<void> odrzucZmiane(int id) => _post('/changes/$id/reject', {});
+
+Future<List<Map<String, dynamic>>> podchorazowieKompanii() async =>
+    _lista(await _get('/company/members'));
+
+Future<void> usunPodchorazego(int id) => _wyslij('DELETE', '/users/$id');
 
 // ---------------------------------------------------------------- grafik służb
 
@@ -216,19 +243,22 @@ Future<dynamic> _wyslij(
 Future<dynamic> _wyslijPlik(
   String metoda,
   String sciezka,
-  PlatformFile plik,
+  PlatformFile? plik, // null = wysyłamy same pola (np. zmiana nazwy wzoru)
   Map<String, String> pola,
 ) async {
-  final zapytanie =
-      http.MultipartRequest(metoda, Uri.parse('$adresApi$sciezka'))
-        ..fields.addAll(pola)
-        ..files.add(
-          http.MultipartFile.fromBytes(
-            'plik',
-            await plik.readAsBytes(),
-            filename: plik.name,
-          ),
-        );
+  final zapytanie = http.MultipartRequest(
+    metoda,
+    Uri.parse('$adresApi$sciezka'),
+  )..fields.addAll(pola);
+  if (plik != null) {
+    zapytanie.files.add(
+      http.MultipartFile.fromBytes(
+        'plik',
+        await plik.readAsBytes(),
+        filename: plik.name,
+      ),
+    );
+  }
   if (token != null) zapytanie.headers['Authorization'] = 'Bearer $token';
   final odp = await http.Response.fromStream(await zapytanie.send());
   return _odpowiedz(odp);
