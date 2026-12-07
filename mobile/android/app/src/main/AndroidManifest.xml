@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- internet w wersji release (backend na Vercelu); w debug Flutter dodaje go sam -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="ePchor"
         android:name="${applicationName}"

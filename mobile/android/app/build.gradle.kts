@@ -36,6 +36,9 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // bez R8 - inaczej w wersji release psują się zaplanowane powiadomienia (flutter_local_notifications)
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
