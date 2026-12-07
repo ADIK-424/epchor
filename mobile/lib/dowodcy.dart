@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'logowanie.dart';
+import 'main.dart';
 import 'pchor.dart';
 
 class PanelDowodcy extends StatefulWidget {
@@ -24,6 +25,8 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
   late Future<List<Map<String, dynamic>>> _wnioski;
   late Future<List<Map<String, dynamic>>> _wzory;
   late Future<List<Map<String, dynamic>>> _grafiki;
+  late Future<List<Map<String, dynamic>>> _zmiany;
+  late Future<List<Map<String, dynamic>>> _czlonkowie;
 
   bool get _dcaKp => widget.rola == 'DCA_KP';
 
@@ -40,6 +43,8 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
       _wnioski = wnioskiKompanii();
       _wzory = pobierzWzory();
       _grafiki = pobierzGrafiki(_teraz.month, _teraz.year);
+      _zmiany = zmianyDoZatwierdzenia();
+      _czlonkowie = podchorazowieKompanii();
     }
   }
 
@@ -338,8 +343,37 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
         final plik = await _wybierzPlik(['docx', 'doc']);
         if (plik != null) {
           await _zrob(
-            () => aktualizujWzor(w['id'], plik),
+            () => aktualizujWzor(w['id'], plik: plik),
             'Wzór zaktualizowany.',
+          );
+        }
+      case 'nazwa':
+        final nazwa = TextEditingController(text: w['name']);
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Zmień nazwę wzoru'),
+            content: TextField(
+              controller: nazwa,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Nazwa'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Anuluj'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Zapisz'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true && nazwa.text.trim().isNotEmpty) {
+          await _zrob(
+            () => aktualizujWzor(w['id'], nazwa: nazwa.text.trim()),
+            'Nazwa zmieniona.',
           );
         }
       case 'usun':
@@ -367,14 +401,18 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
       body: RefreshIndicator(
         onRefresh: () async => setState(_wczytaj),
         child: ListView(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           children: [
             Naglowek(
               _dcaKp
                   ? 'Podchorążowie do zatwierdzenia'
                   : 'Dowódcy kompanii do zatwierdzenia',
             ),
-            Wczytywanie(dane: _konta, zbuduj: _listaKont),
+            _karta(Wczytywanie(dane: _konta, zbuduj: _listaKont)),
+            if (_dcaKp) ...[
+              const Naglowek('Zmiany danych do zatwierdzenia'),
+              _karta(Wczytywanie(dane: _zmiany, zbuduj: _listaZmian)),
+            ],
             Naglowek(
               'Ogłoszenia',
               akcja: IconButton(
@@ -383,10 +421,10 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
                 onPressed: _noweOgloszenie,
               ),
             ),
-            Wczytywanie(dane: _ogloszenia, zbuduj: _listaOgloszen),
+            _karta(Wczytywanie(dane: _ogloszenia, zbuduj: _listaOgloszen)),
             if (_dcaKp) ...[
               const Naglowek('Wnioski kompanii'),
-              Wczytywanie(dane: _wnioski, zbuduj: _listaWnioskow),
+              _karta(Wczytywanie(dane: _wnioski, zbuduj: _listaWnioskow)),
               Naglowek(
                 'Grafik służb',
                 akcja: IconButton(
@@ -395,7 +433,7 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
                   onPressed: _wgrajGrafik,
                 ),
               ),
-              Wczytywanie(dane: _grafiki, zbuduj: _listaGrafikow),
+              _karta(Wczytywanie(dane: _grafiki, zbuduj: _listaGrafikow)),
               Naglowek(
                 'Wzory wniosków',
                 akcja: IconButton(
@@ -404,11 +442,114 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
                   onPressed: _nowyWzor,
                 ),
               ),
-              Wczytywanie(dane: _wzory, zbuduj: _listaWzorow),
+              _karta(Wczytywanie(dane: _wzory, zbuduj: _listaWzorow)),
+              const Naglowek('Podchorążowie kompanii'),
+              _karta(Wczytywanie(dane: _czlonkowie, zbuduj: _listaCzlonkow)),
             ],
           ],
         ),
       ),
+    );
+  }
+
+  // biała karta z obramowaniem pod każdą sekcją
+  Widget _karta(Widget dziecko) => Container(
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: kolorLinia),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: dziecko,
+  );
+
+  // prośby pchorów o zmianę danych: stara wartość -> nowa
+  Widget _listaZmian(List<Map<String, dynamic>> zmiany) {
+    if (zmiany.isEmpty) {
+      return const ListTile(title: Text('Brak próśb o zmianę danych.'));
+    }
+    const nazwyPol = {
+      'first_name': 'Imię',
+      'last_name': 'Nazwisko',
+      'rank': 'Stopień',
+      'study_group': 'Grupa',
+    };
+    return Column(
+      children: [
+        for (final z in zmiany)
+          ListTile(
+            title: Text(
+              '${z['current']['first_name']} ${z['current']['last_name']}',
+            ),
+            subtitle: Text(
+              [
+                for (final p in nazwyPol.keys)
+                  if (z[p] != null)
+                    '${nazwyPol[p]}: ${z['current'][p] ?? '–'} → ${z[p]}',
+              ].join('\n'),
+            ),
+            isThreeLine: true,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.check, color: Colors.green),
+                  tooltip: 'Zatwierdź',
+                  onPressed: () =>
+                      _zrob(() => zatwierdzZmiane(z['id']), 'Dane zmienione.'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, color: kolorCzerwony),
+                  tooltip: 'Odrzuć',
+                  onPressed: () =>
+                      _zrob(() => odrzucZmiane(z['id']), 'Prośba odrzucona.'),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  // aktywni pchorzy kompanii - d-ca może usunąć konto (usunięty traci dostęp całkowicie)
+  Widget _listaCzlonkow(List<Map<String, dynamic>> lista) {
+    if (lista.isEmpty) {
+      return const ListTile(title: Text('Brak podchorążych w kompanii.'));
+    }
+    return Column(
+      children: [
+        for (final p in lista)
+          ListTile(
+            title: Text(
+              '${p['rank'] ?? ''} ${p['first_name']} ${p['last_name']}'.trim(),
+            ),
+            subtitle: Text(
+              [
+                if (p['study_group'] != null) p['study_group'],
+                p['email'],
+              ].join(' · '),
+            ),
+            trailing: IconButton(
+              icon: const Icon(
+                Icons.person_remove_outlined,
+                color: kolorCzerwony,
+              ),
+              tooltip: 'Usuń konto',
+              onPressed: () async {
+                final tak = await _potwierdz(
+                  'Usunąć konto ${p['first_name']} ${p['last_name']}?\n\n'
+                  'Podchorąży straci dostęp do aplikacji, a jego wnioski zostaną usunięte. Tej operacji nie można cofnąć.',
+                );
+                if (tak) {
+                  await _zrob(
+                    () => usunPodchorazego(p['id']),
+                    'Konto usunięte.',
+                  );
+                }
+              },
+            ),
+          ),
+      ],
     );
   }
 
@@ -442,7 +583,7 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: Color(0xFFDC143C)),
+                  icon: const Icon(Icons.close, color: kolorCzerwony),
                   tooltip: 'Odrzuć',
                   onPressed: () =>
                       _zrob(() => odrzucKonto(k['id']), 'Konto odrzucone.'),
@@ -557,6 +698,7 @@ class _PanelDowodcyState extends State<PanelDowodcy> {
               onSelected: (a) => _akcjaWzoru(w, a),
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'otworz', child: Text('Otwórz')),
+                PopupMenuItem(value: 'nazwa', child: Text('Zmień nazwę')),
                 PopupMenuItem(value: 'podmien', child: Text('Podmień plik')),
                 PopupMenuItem(value: 'usun', child: Text('Usuń')),
               ],
