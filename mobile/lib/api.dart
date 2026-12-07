@@ -7,8 +7,11 @@ import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
-// 10.0.2.2 to z emulatora Androida adres komputera, na którym działa backend.
-const adresApi = 'http://10.0.2.2:8000';
+// domyślnie emulator; na telefonie: flutter run --dart-define=API=http://localhost:8000
+const adresApi = String.fromEnvironment(
+  'API',
+  defaultValue: 'http://10.0.2.2:8000',
+);
 
 // Token z logowania. Na razie tylko w pamięci, po zamknięciu aplikacji znika.
 String? token;
