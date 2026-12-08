@@ -436,13 +436,20 @@ def pobierz_json(nazwa: str):
     return dane
 
 
+MAKS_DNI_PLANU = 14
+
+
 @app.get("/plan")
 def plan_zajec(
     dzien: date | None = None,
-    dni: int = Query(default=1, ge=1, le=14),
+    dni: int = Query(default=1, ge=1, le=MAKS_DNI_PLANU),
     uzytkownik: dict = Depends(zalogowany)
 ):
     # zajęcia grupy zalogowanego pchora od `dzien` przez `dni` dni
+    # liczba dni steruje pętlą niżej, więc sprawdzamy ją jawnie (nie tylko w Query)
+    if not 1 <= dni <= MAKS_DNI_PLANU:
+        raise HTTPException(status_code=400, detail=f"Można pobrać plan na 1-{MAKS_DNI_PLANU} dni.")
+
     grupa = uzytkownik["study_group"]
     if not grupa:
         return []
