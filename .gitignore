@@ -12,3 +12,6 @@ __pycache__/
 
 # Android Studio
 .idea/
+# raporty pokrycia testami (SonarQube)
+.coverage
+coverage.xml
