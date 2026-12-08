@@ -236,6 +236,10 @@ def test_plan_zajec(monkeypatch):
     odp = klient.get("/plan?dzien=2026-11-30&dni=2", headers=naglowek(pchor))
     assert len(odp.json()) == 3
 
+    # więcej niż 14 dni jest odrzucane
+    odp = klient.get("/plan?dzien=2026-11-30&dni=15", headers=naglowek(pchor))
+    assert odp.status_code in (400, 422)
+
 
 # ---------------------------------------------------------------- wnioski
 
