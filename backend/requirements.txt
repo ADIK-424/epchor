@@ -4,3 +4,4 @@ python-dotenv
 pytest
 pwdlib[argon2]
 PyJWT
+pytest-cov

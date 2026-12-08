@@ -53,7 +53,14 @@ jobs:
           ADMIN_PASSWORD: CI-only-password-12345
           ADMIN_FIRST_NAME: Administrator
           ADMIN_LAST_NAME: ePchor
-        run: pytest -v
+        # --cov: przy okazji testów mierzy, które linie kodu zostały wykonane (raport dla SonarQube)
+        run: pytest -v --cov=. --cov-report=xml
+
+      - name: Zapisanie raportu pokrycia
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokrycie-backend
+          path: backend/coverage.xml
 
   flutter:
     name: Testy Flutter
@@ -74,4 +81,43 @@ jobs:
 
       - name: Flutter tests
         working-directory: mobile
-        run: flutter test
+        # --coverage tworzy coverage/lcov.info; ścieżki poprawiamy na liczone od katalogu głównego repo
+        run: |
+          flutter test --coverage
+          sed -i 's|^SF:lib/|SF:mobile/lib/|' coverage/lcov.info
+
+      - name: Zapisanie raportu pokrycia
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokrycie-flutter
+          path: mobile/coverage/lcov.info
+
+  sonar:
+    name: SonarQube
+    needs: [backend, flutter]
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+    steps:
+      - name: Pobranie kodu
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # pełna historia - Sonar wie, które linie są nowe
+
+      - name: Raport pokrycia backendu
+        uses: actions/download-artifact@v4
+        with:
+          name: pokrycie-backend
+          path: backend
+
+      - name: Raport pokrycia Flutter
+        uses: actions/download-artifact@v4
+        with:
+          name: pokrycie-flutter
+          path: mobile/coverage
+
+      # bez sekretu SONAR_TOKEN (np. w forku) krok jest pomijany, a reszta pipeline'u działa
+      - name: Analiza SonarQube Cloud
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v6
